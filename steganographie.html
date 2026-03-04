@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PGM → PBM (Parität)</title>
+  <style>
+    :root{ --bg:#f6f7fb; --card:#fff; --border:#e6e9f2; --text:#1f2430; --muted:#5b6578; }
+    *{ box-sizing:border-box; }
+    body{ margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif; background:var(--bg); color:var(--text); }
+    header{ max-width:1100px; margin:22px auto 10px; padding:0 16px; }
+    h1{ font-size:18px; margin:0; }
+    p{ margin:6px 0 0; color:var(--muted); font-size:13px; line-height:1.35; }
+
+    .wrap{ max-width:1100px; margin:0 auto 28px; padding:0 16px; display:grid; gap:12px; grid-template-columns: 380px 1fr; }
+    @media (max-width: 980px){ .wrap{ grid-template-columns:1fr; } }
+
+    .card{ background:var(--card); border:1px solid var(--border); border-radius:16px; overflow:hidden; }
+    .hd{ padding:12px 14px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; gap:10px; align-items:center; }
+    .hd strong{ font-size:13px; }
+    .bd{ padding:14px; }
+
+    input[type="file"], button, textarea{
+      width:100%; font:inherit; border:1px solid var(--border); border-radius:12px; padding:10px;
+      background:#fff; color:var(--text);
+    }
+    button{ cursor:pointer; }
+    button:disabled{ opacity:.5; cursor:not-allowed; }
+    textarea{ min-height:180px; resize:vertical; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace; font-size:12px; background:#fbfcff; }
+
+    .row{ display:grid; gap:10px; grid-template-columns:1fr 1fr; }
+    @media (max-width: 980px){ .row{ grid-template-columns:1fr; } }
+
+    .box{ border:1px solid var(--border); border-radius:14px; padding:10px; background:#fbfcff; }
+    .label{ font-size:12px; color:var(--muted); margin:0 0 6px; }
+
+    canvas{ display:block; border:1px solid var(--border); border-radius:12px; image-rendering: pixelated; background:#fff; }
+    .canRow{ display:flex; gap:10px; flex-wrap:wrap; align-items:flex-start; }
+    .canCol{ flex: 1 1 260px; min-width:260px; }
+
+    .gridHost{ border:1px solid var(--border); border-radius:12px; background:#fff; overflow:auto; padding:10px; max-height:420px; }
+    .grid{ display:grid; gap:1px; background:#e9ecf6; width:max-content; user-select:none; }
+    .cell{ width:16px; height:16px; display:flex; align-items:center; justify-content:center; font-size:10px; color:rgba(31,36,48,.65); background:#fff; }
+    .cell.on{ background:#222; color:#fff; font-weight:700; }
+
+    .badge{ font-size:12px; color:var(--muted); padding:5px 10px; border:1px solid var(--border); border-radius:999px; background:#fff; white-space:nowrap;}
+    .hint{ font-size:12px; color:var(--muted); line-height:1.35; margin-top:10px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>PGM → PBM (Parität)</h1>
+  <p>Ungerade Pixelwerte werden zu <b>1</b>, gerade Pixelwerte zu <b>0</b>. Keine Bearbeitung möglich, nur Umwandlung, Anzeige und Download.</p>
+</header>
+
+<div class="wrap">
+  <section class="card">
+    <div class="hd">
+      <strong>Datei</strong>
+      <span class="badge" id="info">Keine Datei</span>
+    </div>
+    <div class="bd">
+      <div class="label">PGM (P2) auswählen</div>
+      <input id="file" type="file" accept=".pgm,.txt" />
+      <div style="height:10px"></div>
+      <button id="download" disabled>PBM herunterladen</button>
+      <div class="hint">
+        Unterstützt: <b>P2</b> (ASCII-PGM). Kommentare mit <code>#</code> werden ignoriert.
+      </div>
+      <div style="height:14px"></div>
+
+      <div class="label">Erzeugte PBM (P1) – Textausgabe</div>
+      <textarea id="pbmText" readonly spellcheck="false" placeholder="Nach dem Upload erscheint hier die PBM-Datei..."></textarea>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="hd">
+      <strong>Vorschau</strong>
+      <span class="badge" id="dims">—</span>
+    </div>
+    <div class="bd">
+      <div class="canRow">
+        <div class="canCol">
+          <div class="label">PGM-Vorschau</div>
+          <div class="box">
+            <canvas id="pgmCanvas" width="10" height="10"></canvas>
+          </div>
+        </div>
+        <div class="canCol">
+          <div class="label">PBM-Vorschau (Parität)</div>
+          <div class="box">
+            <canvas id="pbmCanvas" width="10" height="10"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div style="height:12px"></div>
+
+      <div class="label">PBM als Raster (0/1)</div>
+      <div class="gridHost">
+        <div id="grid" class="grid"></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const fileInp = document.getElementById("file");
+  const info = document.getElementById("info");
+  const dims = document.getElementById("dims");
+  const pbmText = document.getElementById("pbmText");
+  const dlBtn = document.getElementById("download");
+
+  const pgmCanvas = document.getElementById("pgmCanvas");
+  const pbmCanvas = document.getElementById("pbmCanvas");
+  const pgmCtx = pgmCanvas.getContext("2d", { alpha:false });
+  const pbmCtx = pbmCanvas.getContext("2d", { alpha:false });
+
+  const gridEl = document.getElementById("grid");
+
+  let lastPBM = null; // {w,h,text}
+
+  function tokenizePGM(raw){
+    const lines = (raw || "").split(/\r?\n/);
+    const tokens = [];
+    for (const line of lines){
+      const cleaned = line.replace(/#.*/, "").trim();
+      if(!cleaned) continue;
+      tokens.push(...cleaned.split(/\s+/));
+    }
+    return tokens;
+  }
+
+  function parseP2(raw){
+    const t = tokenizePGM(raw);
+    if(t.length < 4) throw new Error("Zu wenig Daten.");
+    if(t[0] !== "P2") throw new Error("Nur P2 (ASCII-PGM) wird unterstützt.");
+
+    let i = 1;
+    const w = Number(t[i++]);
+    const h = Number(t[i++]);
+    const maxVal = Number(t[i++]);
+
+    if(!Number.isFinite(w) || !Number.isFinite(h) || w<=0 || h<=0) throw new Error("Breite/Höhe ungültig.");
+    if(!Number.isFinite(maxVal) || maxVal<=0 || maxVal>255) throw new Error("Maxwert ungültig (1..255).");
+
+    const count = w*h;
+    if(t.length < i + count) throw new Error("Nicht genug Pixelwerte.");
+
+    const data = new Uint16Array(count);
+    for(let p=0;p<count;p++){
+      const n = Number(t[i++]);
+      if(!Number.isFinite(n)) throw new Error("Pixelwert ungültig.");
+      const v = Math.max(0, Math.min(maxVal, Math.round(n)));
+      data[p] = v;
+    }
+    return { w, h, maxVal, data };
+  }
+
+  function pgmToPBMParity(pgm){
+    const { w, h, data } = pgm;
+    const out = [];
+    out.push("P1");
+    out.push("# erzeugt PGM→PBM (Parität): ungerade=1, gerade=0");
+    out.push(`${w} ${h}`);
+
+    // PBM-Daten als 0/1
+    const bits = new Uint8Array(w*h);
+    for(let y=0;y<h;y++){
+      const row = [];
+      for(let x=0;x<w;x++){
+        const v = data[y*w + x];
+        const b = (v % 2 !== 0) ? 1 : 0;
+        bits[y*w + x] = b;
+        row.push(String(b));
+      }
+      out.push(row.join(" "));
+    }
+    return { text: out.join("\n"), bits };
+  }
+
+  function renderPGM(pgm){
+    const { w, h, maxVal, data } = pgm;
+    pgmCanvas.width = w; pgmCanvas.height = h;
+    const img = pgmCtx.createImageData(w, h);
+    for(let i=0;i<data.length;i++){
+      const g = Math.round((data[i] / maxVal) * 255);
+      const p = i*4;
+      img.data[p+0] = g;
+      img.data[p+1] = g;
+      img.data[p+2] = g;
+      img.data[p+3] = 255;
+    }
+    pgmCtx.putImageData(img, 0, 0);
+
+    // Zoom per CSS (automatisch)
+    const z = Math.max(1, Math.floor(260 / Math.max(w,h)));
+    pgmCanvas.style.width  = (w*z) + "px";
+    pgmCanvas.style.height = (h*z) + "px";
+  }
+
+  function renderPBM(w,h,bits){
+    pbmCanvas.width = w; pbmCanvas.height = h;
+    const img = pbmCtx.createImageData(w, h);
+    for(let i=0;i<bits.length;i++){
+      const g = bits[i] ? 0 : 255; // 1=schwarz
+      const p = i*4;
+      img.data[p+0] = g;
+      img.data[p+1] = g;
+      img.data[p+2] = g;
+      img.data[p+3] = 255;
+    }
+    pbmCtx.putImageData(img, 0, 0);
+
+    const z = Math.max(1, Math.floor(260 / Math.max(w,h)));
+    pbmCanvas.style.width  = (w*z) + "px";
+    pbmCanvas.style.height = (h*z) + "px";
+  }
+
+  function renderGrid(w,h,bits){
+    gridEl.innerHTML = "";
+    gridEl.style.gridTemplateColumns = `repeat(${w}, 1fr)`;
+    for(let i=0;i<bits.length;i++){
+      const d = document.createElement("div");
+      d.className = "cell" + (bits[i] ? " on" : "");
+      d.textContent = bits[i] ? "1" : "0";
+      gridEl.appendChild(d);
+    }
+  }
+
+  function downloadPBM(){
+    if(!lastPBM) return;
+    const blob = new Blob([lastPBM.text], { type:"text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "paritaet.pbm";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  dlBtn.addEventListener("click", downloadPBM);
+
+  fileInp.addEventListener("change", async () => {
+    const f = fileInp.files && fileInp.files[0];
+    if(!f) return;
+
+    try{
+      info.textContent = "Lade…";
+      const raw = await f.text();
+      const pgm = parseP2(raw);
+
+      const pbm = pgmToPBMParity(pgm);
+      lastPBM = { w: pgm.w, h: pgm.h, text: pbm.text };
+
+      pbmText.value = pbm.text;
+
+      renderPGM(pgm);
+      renderPBM(pgm.w, pgm.h, pbm.bits);
+      renderGrid(pgm.w, pgm.h, pbm.bits);
+
+      dims.textContent = `${pgm.w}×${pgm.h} | Max=${pgm.maxVal}`;
+      info.textContent = f.name;
+      dlBtn.disabled = false;
+    } catch(err){
+      lastPBM = null;
+      pbmText.value = "";
+      gridEl.innerHTML = "";
+      dims.textContent = "—";
+      info.textContent = "Fehler";
+      dlBtn.disabled = true;
+      alert("Konnte Datei nicht verarbeiten:\n" + err.message);
+    } finally {
+      fileInp.value = "";
+    }
+  });
+})();
+</script>
+</body>
+</html>
